@@ -24,3 +24,18 @@ export function rateLimit(key: string, limit: number, windowMs: number): { ok: b
 export function resetRateLimit(key: string) {
   buckets.delete(key);
 }
+
+/** Verifica sem registrar (para contar apenas falhas, como no login). */
+export function isRateLimited(key: string, limit: number, windowMs: number): { limited: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const hits = (buckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  buckets.set(key, hits);
+  if (hits.length >= limit) return { limited: true, retryAfterSeconds: Math.ceil((windowMs - (now - hits[0])) / 1000) };
+  return { limited: false, retryAfterSeconds: 0 };
+}
+
+export function recordHit(key: string) {
+  const hits = buckets.get(key) ?? [];
+  hits.push(Date.now());
+  buckets.set(key, hits);
+}

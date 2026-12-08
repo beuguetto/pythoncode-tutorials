@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db } from "@/server/db";
 import { hashPassword, verifyPassword, passwordProblems } from "./password";
 import { createSession, destroySession, destroyOtherSessions } from "./session";
-import { rateLimit, resetRateLimit } from "./rate-limit";
+import { isRateLimited, recordHit, resetRateLimit } from "./rate-limit";
 import { clientIp, clientUserAgent } from "@/server/request";
 import { audit } from "@/server/audit";
 import { adminAction, DomainError, type ActionState } from "@/server/action";
@@ -26,17 +26,24 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   const { email, password } = parsed.data;
   const ip = await clientIp();
 
-  const byIp = rateLimit(`login:ip:${ip}`, 20, 15 * 60_000);
-  const byEmail = rateLimit(`login:email:${email}`, 8, 15 * 60_000);
-  if (!byIp.ok || !byEmail.ok) {
+  // Só tentativas que falham contam para o limite (por IP e por e-mail).
+  const WINDOW = 15 * 60_000;
+  const byIp = isRateLimited(`login:ip:${ip}`, 20, WINDOW);
+  const byEmail = isRateLimited(`login:email:${email}`, 8, WINDOW);
+  if (byIp.limited || byEmail.limited) {
     return { ok: false, error: `Muitas tentativas. Aguarde ${Math.ceil(Math.max(byIp.retryAfterSeconds, byEmail.retryAfterSeconds) / 60)} minuto(s).` };
   }
+  const fail = () => {
+    recordHit(`login:ip:${ip}`);
+    recordHit(`login:email:${email}`);
+  };
 
   const user = await db.user.findUnique({ where: { email } });
   const generic = { ok: false as const, error: "E-mail ou senha incorretos." };
   if (!user || !user.active) {
     dummyHash ??= await hashPassword("senha-inexistente-0000");
     await verifyPassword(dummyHash, password);
+    fail();
     return generic;
   }
   if (user.lockedUntil && user.lockedUntil > new Date()) {
@@ -44,6 +51,7 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   }
   const valid = await verifyPassword(user.passwordHash, password);
   if (!valid) {
+    fail();
     const failed = user.failedLoginCount + 1;
     await db.user.update({
       where: { id: user.id },

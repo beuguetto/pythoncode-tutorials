@@ -16,8 +16,8 @@ import type { AppointmentStatus } from "@/generated/prisma/enums";
 // ───────────── Disponibilidade ─────────────
 
 async function loadWindows(client: Tx | typeof db, from: Date, to: Date, excludeAppointmentId?: string) {
-  const [occupied, blocked] = await Promise.all([
-    client.appointment.findMany({
+  // Consultas sequenciais: dentro de uma transação a conexão é única.
+  const occupied = await client.appointment.findMany({
       where: {
         status: { in: OCCUPYING_STATUSES },
         blockStart: { lt: to },
@@ -25,9 +25,8 @@ async function loadWindows(client: Tx | typeof db, from: Date, to: Date, exclude
         ...(excludeAppointmentId ? { NOT: { id: excludeAppointmentId } } : {}),
       },
       select: { id: true, blockStart: true, blockEnd: true },
-    }),
-    client.blockedPeriod.findMany({ where: { startsAt: { lt: to }, endsAt: { gt: from } }, select: { startsAt: true, endsAt: true } }),
-  ]);
+    });
+  const blocked = await client.blockedPeriod.findMany({ where: { startsAt: { lt: to }, endsAt: { gt: from } }, select: { startsAt: true, endsAt: true } });
   return {
     occupied: occupied.map((a) => ({ start: a.blockStart, end: a.blockEnd, id: a.id })),
     blocked: blocked.map((b) => ({ start: b.startsAt, end: b.endsAt })),
@@ -37,11 +36,9 @@ async function loadWindows(client: Tx | typeof db, from: Date, to: Date, exclude
 export async function getAvailableSlots(packageId: string, date: string, opts: { now?: Date; excludeAppointmentId?: string; ignoreAdvance?: boolean; client?: Tx } = {}) {
   const client = opts.client ?? db;
   if (!isValidISODate(date)) return [];
-  const [settings, pkg, rules] = await Promise.all([
-    getBusinessSettings(opts.client),
-    client.servicePackage.findUnique({ where: { id: packageId } }),
-    client.availabilityRule.findMany({ where: { active: true } }),
-  ]);
+  const settings = await getBusinessSettings(opts.client);
+  const pkg = await client.servicePackage.findUnique({ where: { id: packageId } });
+  const rules = await client.availabilityRule.findMany({ where: { active: true } });
   if (!pkg) return [];
   const range = dayRangeUtc(date, settings.timezone);
   const from = new Date(range.start.getTime() - 86400000);
@@ -389,4 +386,16 @@ export async function bookableDates(packageId: string, fromDate: string, days: n
 
 export function localDateOf(date: Date, timeZone: string) {
   return utcToZoned(date, timeZone).date;
+}
+
+// ───────────── Observações internas (painel) ─────────────
+
+export async function updateAppointmentInternalNotes(params: { appointmentId: string; internalNotes: string | null; userId: string; ip?: string }) {
+  return db.$transaction(async (tx) => {
+    const appt = await tx.appointment.findUnique({ where: { id: params.appointmentId }, select: { id: true } });
+    if (!appt) throw new DomainError("Atendimento não encontrado.");
+    const updated = await tx.appointment.update({ where: { id: appt.id }, data: { internalNotes: params.internalNotes } });
+    await audit({ userId: params.userId, action: "appointment.notes", entityType: "Appointment", entityId: appt.id, ipAddress: params.ip }, tx);
+    return updated;
+  });
 }

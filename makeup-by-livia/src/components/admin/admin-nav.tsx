@@ -25,7 +25,7 @@ export function AdminSidebar({ userName, unread }: { userName: string; unread: n
   return (
     <aside className="satin on-dark sticky top-0 hidden h-dvh w-64 shrink-0 flex-col text-champagne lg:flex">
       <Link href="/admin" className="flex items-center gap-3 px-6 pt-7 pb-8">
-        <Image src="/brand/monograma-ll-rose-gold.jpg" alt="" width={1280} height={1118} className="mono-on-dark h-auto w-11" />
+        <Image src="/brand/monograma-ll-rose-gold.png" alt="" width={640} height={558} className="h-auto w-11" />
         <span className="leading-tight">
           <span className="display block text-xl">Makeup by Lívia</span>
           <span className="block text-[11px] tracking-wide text-rose">Beauty Management</span>
@@ -76,7 +76,7 @@ export function AdminMobileNav({ unread }: { unread: number }) {
     <>
       <header className="satin on-dark sticky top-0 z-30 flex items-center justify-between px-4 py-3 text-champagne lg:hidden">
         <Link href="/admin" className="flex items-center gap-2.5">
-          <Image src="/brand/monograma-ll-rose-gold.jpg" alt="" width={1280} height={1118} className="mono-on-dark h-auto w-8" />
+          <Image src="/brand/monograma-ll-rose-gold.png" alt="" width={640} height={558} className="h-auto w-8" />
           <span className="display text-lg">Makeup by Lívia</span>
         </Link>
         <Link href="/admin/notificacoes" className="relative rounded-full p-2" aria-label={`Notificações${unread ? `: ${unread} não lidas` : ""}`}>
