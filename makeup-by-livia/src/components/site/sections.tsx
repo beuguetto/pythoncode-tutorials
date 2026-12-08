@@ -143,7 +143,7 @@ export function Brands({ brands }: { brands: PublicSiteData["brands"] }) {
           ))}
         </div>
       </div>
-      <p className="mx-auto max-w-7xl px-5 pb-16 text-xs text-champagne/55 sm:px-8">Marcas citadas apenas como produtos utilizados nos atendimentos, sem relação de parceria ou patrocínio.</p>
+      <p className="mx-auto max-w-7xl px-5 pb-16 text-xs text-champagne/75 sm:px-8">Marcas citadas apenas como produtos utilizados nos atendimentos, sem relação de parceria ou patrocínio.</p>
     </section>
   );
 }
@@ -245,7 +245,7 @@ export function BookingCta({ enabled, cancellationPolicy }: { enabled: boolean; 
               <span className="text-[15px] text-champagne/90">{s}</span>
             </li>
           ))}
-          <li className="pt-5 text-xs leading-relaxed text-champagne/60">
+          <li className="pt-5 text-xs leading-relaxed text-champagne/75">
             A solicitação não garante o horário: o atendimento só está confirmado depois da minha resposta.
             {cancellationPolicy ? ` ${cancellationPolicy}` : ""}
           </li>
@@ -343,7 +343,7 @@ export function SiteFooter() {
               Área restrita
             </Link>
           </nav>
-          <p className="text-xs text-champagne/50">© {new Date().getFullYear()} Makeup by Lívia. Desenvolvido por DBM Software.</p>
+          <p className="text-xs text-champagne/70">© {new Date().getFullYear()} Makeup by Lívia. Desenvolvido por DBM Software.</p>
         </div>
       </div>
     </footer>

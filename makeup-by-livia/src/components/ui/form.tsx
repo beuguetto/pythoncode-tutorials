@@ -105,7 +105,7 @@ export function useFieldError(name?: string) {
 }
 
 const control =
-  "w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-[15px] text-ink placeholder:text-muted/60 transition-colors focus:border-vinho focus:outline-none focus:ring-2 focus:ring-vinho/15 aria-[invalid=true]:border-red-700 disabled:bg-linen";
+  "w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-[15px] text-ink placeholder:text-muted transition-colors focus:border-vinho focus:outline-none focus:ring-2 focus:ring-vinho/15 aria-[invalid=true]:border-red-700 disabled:bg-linen";
 
 type FieldProps = { label: string; name: string; hint?: string; className?: string; required?: boolean };
 

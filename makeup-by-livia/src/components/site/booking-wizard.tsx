@@ -438,7 +438,7 @@ function FieldError({ message }: { message?: string }) {
 }
 
 const fieldClass =
-  "w-full rounded-xl border border-line bg-white px-4 py-3 text-[15.5px] text-ink placeholder:text-muted/60 focus:border-vinho focus:outline-none focus:ring-2 focus:ring-vinho/15 aria-[invalid=true]:border-red-700";
+  "w-full rounded-xl border border-line bg-white px-4 py-3 text-[15.5px] text-ink placeholder:text-muted focus:border-vinho focus:outline-none focus:ring-2 focus:ring-vinho/15 aria-[invalid=true]:border-red-700";
 
 function Input({ label, hint, error, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string; error?: string }) {
   const id = `f-${props.name}`;
