@@ -1,0 +1,555 @@
+// Makeup by Lívia — Beauty Management
+// Valores monetários: sempre em centavos inteiros (Int), sufixo "Cents".
+// Datas/horas: armazenadas em UTC (timestamptz); o fuso do negócio fica em BusinessSettings.timezone.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Acesso ─────────────────────────────
+
+enum UserRole {
+  OWNER
+  ASSISTANT
+}
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  name              String
+  passwordHash      String
+  role              UserRole  @default(OWNER)
+  active            Boolean   @default(true)
+  failedLoginCount  Int       @default(0)
+  lockedUntil       DateTime? @db.Timestamptz
+  passwordChangedAt DateTime  @default(now()) @db.Timestamptz
+  createdAt         DateTime  @default(now()) @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @db.Timestamptz
+
+  sessions  Session[]
+  auditLogs AuditLog[]
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  // SHA-256 do token; o token em si só existe no cookie HttpOnly.
+  tokenHash  String   @unique
+  userId     String
+  expiresAt  DateTime @db.Timestamptz
+  lastSeenAt DateTime @default(now()) @db.Timestamptz
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ───────────────────────────── Negócio ─────────────────────────────
+
+enum PaymentMethod {
+  PIX
+  CASH
+  CREDIT_CARD
+  DEBIT_CARD
+  OTHER
+}
+
+/// Registro único (id = "default"). Regras ainda não definidas pela administradora ficam desativadas.
+model BusinessSettings {
+  id       String @id @default("default")
+  timezone String @default("America/Sao_Paulo")
+
+  whatsappNumber String? // apenas dígitos, com DDI (ex.: 5511999999999)
+
+  slotIntervalMinutes Int @default(30)
+  bufferMinutes       Int @default(0)
+  travelMinutes       Int @default(0)
+  minAdvanceHours     Int @default(24)
+  maxAdvanceDays      Int @default(90)
+
+  bookingEnabled Boolean @default(true)
+
+  depositEnabled Boolean @default(false)
+  depositCents   Int?
+  depositPercent Int? // alternativa ao valor fixo (0–100)
+
+  cancellationPolicyEnabled Boolean @default(false)
+  cancellationPolicyText    String?
+
+  travelFeeEnabled Boolean @default(false)
+  travelFeeCents   Int?
+
+  paymentMethods PaymentMethod[] @default([PIX, CASH, CREDIT_CARD, DEBIT_CARD, OTHER])
+
+  // Alertas
+  upcomingReminderHours Int @default(24)
+  expiryAlertDays       Int @default(30)
+
+  updatedAt DateTime @updatedAt @db.Timestamptz
+}
+
+/// Janela de atendimento por dia da semana (0 = domingo … 6 = sábado), em minutos desde 00:00 no fuso do negócio.
+model AvailabilityRule {
+  id          String   @id @default(cuid())
+  weekday     Int
+  startMinute Int
+  endMinute   Int
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([weekday, active])
+}
+
+model BlockedPeriod {
+  id        String   @id @default(cuid())
+  startsAt  DateTime @db.Timestamptz
+  endsAt    DateTime @db.Timestamptz
+  reason    String?
+  allDay    Boolean  @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([startsAt, endsAt])
+}
+
+// ───────────────────────────── Clientes ─────────────────────────────
+
+model Customer {
+  id              String    @id @default(cuid())
+  name            String
+  phone           String    @unique // apenas dígitos, normalizado
+  email           String?
+  birthday        DateTime? @db.Date
+  makeupPreferences String?
+  serviceNotes    String? // observações relevantes ao serviço (sem dados sensíveis)
+  anonymizedAt    DateTime? @db.Timestamptz
+  createdAt       DateTime  @default(now()) @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @db.Timestamptz
+
+  appointments Appointment[]
+  consents     CustomerConsent[]
+  portfolio    PortfolioImage[]
+
+  @@index([name])
+}
+
+enum ConsentType {
+  DATA_PROCESSING // aceite da política de privacidade ao solicitar atendimento
+  IMAGE_USE // uso de imagem em portfólio/redes sociais
+  MARKETING // contato para novidades
+}
+
+model CustomerConsent {
+  id         String      @id @default(cuid())
+  customerId String
+  type       ConsentType
+  granted    Boolean
+  grantedAt  DateTime    @default(now()) @db.Timestamptz
+  revokedAt  DateTime?   @db.Timestamptz
+  source     String // ex.: "booking-form", "admin"
+  evidence   String? // ex.: "Autorização verbal registrada por WhatsApp em 10/12"
+  createdAt  DateTime    @default(now()) @db.Timestamptz
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, type])
+}
+
+// ───────────────────────────── Serviços e agenda ─────────────────────────────
+
+enum ServiceLocation {
+  STUDIO
+  HOME
+}
+
+model ServicePackage {
+  id              String          @id @default(cuid())
+  slug            String          @unique
+  name            String
+  description     String
+  location        ServiceLocation
+  includesHair    Boolean         @default(false)
+  priceCents      Int
+  durationMinutes Int
+  active          Boolean         @default(true) // disponível para agendamento
+  published       Boolean         @default(true) // visível no site
+  sortOrder       Int             @default(0)
+  imageId         String?
+  createdAt       DateTime        @default(now()) @db.Timestamptz
+  updatedAt       DateTime        @updatedAt @db.Timestamptz
+
+  image        MediaAsset?   @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  appointments Appointment[]
+}
+
+enum AppointmentStatus {
+  REQUESTED // Solicitado
+  AWAITING_CONFIRMATION // Aguardando confirmação
+  AWAITING_DEPOSIT // Aguardando sinal
+  CONFIRMED // Confirmado
+  IN_SERVICE // Em atendimento
+  COMPLETED // Concluído
+  CANCELLED // Cancelado
+  NO_SHOW // Não compareceu
+}
+
+enum AppointmentSource {
+  WEBSITE
+  ADMIN
+}
+
+model Appointment {
+  id          String            @id @default(cuid())
+  code        String            @unique // código curto legível (ex.: LL-7K2Q9)
+  customerId  String
+  packageId   String
+  status      AppointmentStatus @default(REQUESTED)
+  source      AppointmentSource @default(WEBSITE)
+
+  startsAt DateTime @db.Timestamptz
+  endsAt   DateTime @db.Timestamptz
+  // Janela efetivamente ocupada na agenda (inclui deslocamento e intervalo). Usada no controle de conflitos.
+  blockStart DateTime @db.Timestamptz
+  blockEnd   DateTime @db.Timestamptz
+
+  occasion      String?
+  customerNotes String?
+  internalNotes String?
+  address       String? // somente para atendimento a domicílio; nunca exibido publicamente
+
+  // Snapshot financeiro no momento da contratação
+  packageName    String
+  priceCents     Int
+  travelFeeCents Int @default(0)
+  discountCents  Int @default(0)
+  totalCents     Int
+  depositCents   Int @default(0)
+
+  cancelledAt        DateTime? @db.Timestamptz
+  cancellationReason String?
+  completedAt        DateTime? @db.Timestamptz
+  createdAt          DateTime  @default(now()) @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @db.Timestamptz
+
+  customer      Customer                   @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  package       ServicePackage             @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  statusHistory AppointmentStatusHistory[]
+  payments      Payment[]
+  transactions  FinancialTransaction[]
+  consumptions  InventoryMovement[]
+
+  @@index([startsAt])
+  @@index([status, startsAt])
+  @@index([customerId])
+  @@index([blockStart, blockEnd])
+}
+
+model AppointmentStatusHistory {
+  id            String             @id @default(cuid())
+  appointmentId String
+  fromStatus    AppointmentStatus?
+  toStatus      AppointmentStatus
+  note          String?
+  // Para reagendamentos: horário anterior
+  previousStartsAt DateTime? @db.Timestamptz
+  changedById   String?
+  createdAt     DateTime           @default(now()) @db.Timestamptz
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, createdAt])
+}
+
+// ───────────────────────────── Financeiro ─────────────────────────────
+
+enum PaymentKind {
+  DEPOSIT // sinal
+  PARTIAL
+  FULL
+  BALANCE // saldo
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  appointmentId  String
+  amountCents    Int
+  method         PaymentMethod
+  kind           PaymentKind
+  paidAt         DateTime      @db.Timestamptz
+  notes          String?
+  // Chave gerada no formulário; impede lançamentos duplicados por duplo envio.
+  idempotencyKey String        @unique
+  createdById    String?
+  createdAt      DateTime      @default(now()) @db.Timestamptz
+
+  appointment Appointment           @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  transaction FinancialTransaction?
+
+  @@index([appointmentId])
+  @@index([paidAt])
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+enum TransactionStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+model FinancialCategory {
+  id        String          @id @default(cuid())
+  name      String
+  type      TransactionType
+  system    Boolean         @default(false) // categorias usadas por regras automáticas
+  active    Boolean         @default(true)
+  createdAt DateTime        @default(now()) @db.Timestamptz
+
+  transactions FinancialTransaction[]
+
+  @@unique([name, type])
+}
+
+model FinancialTransaction {
+  id             String            @id @default(cuid())
+  type           TransactionType
+  status         TransactionStatus @default(PAID)
+  description    String
+  amountCents    Int
+  categoryId     String?
+  method         PaymentMethod?
+  dueDate        DateTime?         @db.Date
+  paidAt         DateTime?         @db.Timestamptz
+  appointmentId  String?
+  paymentId      String?           @unique
+  inventoryMovementId String?      @unique
+  idempotencyKey String            @unique
+  notes          String?
+  createdById    String?
+  createdAt      DateTime          @default(now()) @db.Timestamptz
+  updatedAt      DateTime          @updatedAt @db.Timestamptz
+
+  category          FinancialCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  appointment       Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  payment           Payment?           @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  inventoryMovement InventoryMovement? @relation(fields: [inventoryMovementId], references: [id], onDelete: SetNull)
+
+  @@index([type, status, paidAt])
+  @@index([dueDate])
+}
+
+// ───────────────────────────── Estoque ─────────────────────────────
+
+model InventoryProduct {
+  id             String    @id @default(cuid())
+  name           String
+  brand          String?
+  category       String?
+  unit           String    @default("un") // un, ml, g …
+  quantity       Decimal   @default(0) @db.Decimal(10, 2)
+  minQuantity    Decimal   @default(0) @db.Decimal(10, 2)
+  unitCostCents  Int? // custo de aquisição mais recente por unidade
+  purchasedAt    DateTime? @db.Date
+  openedAt       DateTime? @db.Date
+  expiresAt      DateTime? @db.Date
+  active         Boolean   @default(true)
+  notes          String?
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+
+  movements InventoryMovement[]
+
+  @@index([expiresAt])
+}
+
+enum InventoryMovementType {
+  PURCHASE
+  CONSUMPTION
+  ADJUSTMENT
+  DISCARD
+}
+
+model InventoryMovement {
+  id             String                @id @default(cuid())
+  productId      String
+  type           InventoryMovementType
+  quantity       Decimal               @db.Decimal(10, 2) // positivo entra, negativo sai
+  totalCostCents Int?
+  occurredAt     DateTime              @default(now()) @db.Timestamptz
+  appointmentId  String?
+  notes          String?
+  idempotencyKey String                @unique
+  createdById    String?
+  createdAt      DateTime              @default(now()) @db.Timestamptz
+
+  product     InventoryProduct      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  appointment Appointment?          @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  transaction FinancialTransaction?
+
+  @@index([productId, occurredAt])
+}
+
+// ───────────────────────────── Conteúdo do site ─────────────────────────────
+
+model MediaAsset {
+  id          String   @id @default(cuid())
+  url         String // caminho público (/images/... , /media/... ou URL do S3)
+  storageKey  String? // chave no storage (nulo para arquivos estáticos em /public)
+  mimeType    String
+  width       Int?
+  height      Int?
+  sizeBytes   Int?
+  alt         String   @default("")
+  createdAt   DateTime @default(now()) @db.Timestamptz
+
+  packages       ServicePackage[]
+  portfolio      PortfolioImage[]
+  certifications Certification[]
+  brands         Brand[]
+}
+
+model Brand {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  logoId    String? // somente logotipos oficiais com uso autorizado
+  website   String?
+  published Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  logo MediaAsset? @relation(fields: [logoId], references: [id], onDelete: SetNull)
+}
+
+model Certification {
+  id          String   @id @default(cuid())
+  title       String
+  institution String? // profissional ou escola responsável
+  description String?
+  // Campos opcionais: só preencher com informação real
+  completedAt DateTime? @db.Date
+  hours       Int?
+  imageId     String?
+  published   Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  image MediaAsset? @relation(fields: [imageId], references: [id], onDelete: SetNull)
+}
+
+model PortfolioCategory {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  images PortfolioImage[]
+}
+
+model PortfolioImage {
+  id                   String   @id @default(cuid())
+  assetId              String
+  categoryId           String?
+  customerId           String?
+  title                String?
+  alt                  String
+  sortOrder            Int      @default(0)
+  // Publicação exige autorização de uso de imagem registrada.
+  publicationAuthorized Boolean @default(false)
+  authorizationNote    String?
+  published            Boolean  @default(false)
+  createdAt            DateTime @default(now()) @db.Timestamptz
+  updatedAt            DateTime @updatedAt @db.Timestamptz
+
+  asset    MediaAsset         @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  category PortfolioCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  customer Customer?          @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([published, sortOrder])
+}
+
+model Testimonial {
+  id           String   @id @default(cuid())
+  authorName   String // como a cliente autorizou ser identificada
+  content      String
+  occasion     String?
+  authorized   Boolean  @default(false) // a cliente autorizou a publicação
+  published    Boolean  @default(false)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now()) @db.Timestamptz
+  updatedAt    DateTime @updatedAt @db.Timestamptz
+}
+
+model Faq {
+  id        String   @id @default(cuid())
+  question  String
+  answer    String
+  published Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+}
+
+/// Blocos de texto do site com rascunho e versão publicada.
+/// Chaves: "hero", "pillars", "story", "contact", "social", "privacy", "seo".
+model SiteContent {
+  key         String    @id
+  draft       Json
+  published   Json?
+  publishedAt DateTime? @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+}
+
+// ───────────────────────────── Sistema ─────────────────────────────
+
+enum NotificationType {
+  NEW_BOOKING
+  UPCOMING_APPOINTMENT
+  PAYMENT_PENDING
+  PRODUCT_EXPIRING
+  LOW_STOCK
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType
+  title     String
+  body      String
+  href      String?
+  // Evita alertas repetidos para o mesmo evento (ex.: "low-stock:<productId>:<data>")
+  dedupeKey String           @unique
+  readAt    DateTime?        @db.Timestamptz
+  createdAt DateTime         @default(now()) @db.Timestamptz
+
+  @@index([readAt, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String // ex.: "appointment.status", "finance.payment.create"
+  entityType String
+  entityId   String?
+  // Somente metadados; nunca senhas, tokens ou dados pessoais completos.
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
